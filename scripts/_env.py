@@ -431,6 +431,39 @@ def node_delay(node: str, url: str = "https://www.gstatic.com/generate_204",
     return v if isinstance(v, int) else None
 
 
+def measurement_controller(s):
+    """Identify the configured controller. Credentials belong to that endpoint only."""
+    if s.get("secret") or os.environ.get("CLASH_API"):
+        ok, status = ping_api(s)
+    else:
+        ok, status, _ = discover_controller(s)
+    if ok:
+        ok, data = api_ok("/proxies", timeout=3, s=s)
+        if not ok or not isinstance(data, dict) or not isinstance(data.get("proxies"), dict):
+            return False, "缺少代理列表"
+    return ok, status
+
+
+def egress(s, url, controller_ok):
+    """Choose curl's proxy for this destination and describe the evidence for the path."""
+    try:
+        proxy = PLAT.measurement_proxy(url)
+    except (OSError, RuntimeError, ValueError) as exc:
+        return "系统代理路径未确认", None, {"mode": "unavailable", "reason": public_text(exc, s["secret"])}
+    if proxy:
+        origin = endpoint(proxy)
+        return "系统代理 " + origin, proxy, {"mode": "sysproxy", "proxy": origin}
+    if controller_ok:
+        if "_measurement_tun" not in s:
+            s["_measurement_tun"] = tun_config(s).get("enable")
+        live = s["_measurement_tun"]
+        if live is True:
+            return "系统路由（内核 TUN 已开启）", None, {"mode": "tun"}
+        if live is False:
+            return "系统路由（无显式代理，内核 TUN 已关闭）", None, {"mode": "direct"}
+    return "系统路由（无显式代理，TUN 状态未确认）", None, {"mode": "unverified"}
+
+
 def set_node(group: str, node: str, s: dict | None = None) -> bool:
     """真的切换节点 —— 会打断该组上所有活跃连接。只在明确需要时调用。"""
     path = "/proxies/" + urllib.parse.quote(group, safe="")

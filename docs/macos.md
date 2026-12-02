@@ -35,3 +35,13 @@ Verge 的服务模式需要安装并授权其特权 helper。打开 **Clash Verg
 ## Reproduce a diagnosis
 
 Run `python3 scripts/_env.py`, then `python3 scripts/doctor.py --quick`. Match the reported utun name to the device returned by the running core. To test a repair, change one setting and read it back with `python3 scripts/fix.py show`. The native acceptance record identifies the client version, commands, measurements and hardware limits. [原生验收记录](../references/macos-validation.md)
+
+## 区域与体感
+
+**核对节点地区。** `region.py` 显示服务商声明的地区。`--config sub.yaml --verify` 解析订阅的 `proxies` 列表，用本地 `Country.mmdb` 和 `ASN.mmdb` 核对入口 IP，可用 `--country`、`--asn` 指定库。仅提供 `proxy-providers` 的客户端可先导出含节点的 YAML。入口查询会解析域名。加 `--trace` 后，Cloudflare 返回本次请求的出口 IP、地区和接入机房。分流、中转和不同域名都可能改变所见出口。
+
+**测量打开网页的等待。** `feel.py` 对同一目标记录 DNS、TCP、TLS 和首字节。macOS 下 curl 需要显式指定系统代理才能使用它。工具读取目标对应的代理及绕过规则，遇到自动代理脚本（PAC/WPAD）无法确定路径时跳过该目标。内核不可达时会标明 TUN 状态未知。使用系统代理时，DNS 和 TCP 耗时包含连接代理的过程。
+
+**读采样结果。** 先看 HTTP 状态和成功次数，再看成功完成的 2xx 请求。首字节采用中位数，至少两次成功时计算 P90 与中位数之差。对话 AI 的 0.4、0.9、1.8 秒是本工具用于分档的经验阈值。少量请求的 P90 常由最慢一次决定。一次 Mac 实测中，ChatGPT 首字节中位数为 566 ms，P90 比中位数高 430 ms。网页响应、登录后的操作、模型开始输出分别需要对应的测量。
+
+**无控制器时比较节点。** `feel.py --matrix --config sub.yaml --times 1 --limit 3` 从本地订阅读取节点，使用已安装的独立 mihomo 启动临时内核。可用 `--mihomo` 或 `MIHOMO_BIN` 指定程序。临时内核仅在回环地址提供带随机密钥的控制器，关闭 TUN、DNS 服务和入站代理端口。进程退出时清理临时配置。已有控制器时可用 `--group` 选组，`--sites` 选目标。矩阵报告各次 `GET /proxies/<node>/delay` 的成功数和成功样本中位数。

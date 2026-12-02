@@ -1,6 +1,6 @@
 ---
 name: clash-proxy-doctor
-description: Diagnose Clash Verge Rev or mihomo connectivity, DNS, path MTU, TUN, system proxy and node performance on macOS, Windows and Linux. 用户提到代理卡顿、节点测速、目标站点打不开、TUN 配置漂移或系统代理恢复时使用。
+description: Diagnose Clash Verge Rev or mihomo connectivity, DNS, path MTU, TUN, system proxy, node region and real-world browsing feel on macOS, Windows and Linux. 用户提到代理卡顿、节点测速、目标站点打不开、TUN 配置漂移、系统代理恢复、节点标称地区与实际不符、或想知道哪个节点开 ChatGPT 更快时使用。
 ---
 
 # Clash 链路体检与修复
@@ -70,5 +70,18 @@ python3 scripts/bench.py --all --bw --yes
 3. **实切前确认流量经过待测组。** 保存主组、子组的原选择。接口返回成功后仍要读回 `now`。历史案例中，`fallback` 组忽略手动选择，`url-test` 组在下次健康检查时覆盖选择。结束或发生异常时还原并复检。另一次排障时，组里有 26 条活跃的 ChatGPT 连接，旧脚本逐个切换 25 个节点，扫描本身就造成了 25 次中断。[原始案例](references/playbook.md#42-零干扰测法首选)
 
 curl 测量子进程通过 `proxy_env()` 清除继承的代理环境变量。曾有一次扫描继承了失效的本地代理端口，25 个节点全部显示失败。清空变量后，23/25 个节点立即恢复。[实战手册第 5.8 节](references/playbook.md#58-环境变量里的死端口让-25-个节点全部阵亡)
+
+## 第五步　区域画像与真实体感
+
+```sh
+python3 scripts/region.py --config sub.yaml --verify --trace
+python3 scripts/feel.py --sites ai,dev --times 3 --json
+python3 scripts/feel.py --matrix --config sub.yaml --times 1 --limit 3
+```
+
+1. **区分名称、入口和出口。** 名称里的国旗和文字是服务商的声明。离线 MMDB 反映订阅服务器 IP 的地区和 ASN。中转节点的入口和出口可能不同。`--trace` 只记录 Cloudflare 对本次请求的观察。
+2. **先看路径与成功次数。** 对照系统代理、TUN 运行状态和每个站点的 HTTP 状态。成功完成的 2xx 样本用于计时，401、403 和超时分别保留。首字节、TLS 耗时和慢样本可帮助解释网页转圈。
+3. **保留慢样本。** 一位贡献者在 Mac 上测得 ChatGPT 的首字节中位数为 566 ms，P90 比中位数高 430 ms。按这套经验阈值，中位数落在「流畅」档，慢请求仍能解释时快时慢的体感。报告同时给出成功次数、采样数和抖动。
+4. **无控制器时也能保持节点选择。** `--matrix` 可用导出的本地节点列表和独立 mihomo 启动临时内核。先用少量节点探测目标站点。矩阵按成功次数优先、成功样本中位延迟其次排序。`delay` 值由内核给出，候选仍须用真实请求复核。
 
 平台目录、安装步骤和参数见 README。排障判断和 20 个历史案例见手册。[使用说明](README.md) · [实战手册](references/playbook.md)

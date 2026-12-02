@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent
 def main():
     parser = argparse.ArgumentParser(description="安装 clash-proxy-doctor")
     parser.add_argument("--dest", type=Path, default=Path.home() / ".workbuddy/skills/clash-proxy-doctor")
-    parser.add_argument("--bin", action="store_true", help="在 ~/.local/bin 创建 clash-doctor、clash-bench、clash-fix")
+    parser.add_argument("--bin", action="store_true", help="在 ~/.local/bin 创建 clash-doctor、clash-bench、clash-fix、clash-region、clash-feel")
     args = parser.parse_args()
     dest = args.dest.expanduser().resolve()
     files = [ROOT / name for name in ("SKILL.md", "README.md", "LICENSE", "CHANGELOG.md") if (ROOT / name).is_file()]
@@ -24,7 +24,7 @@ def main():
         if os.name == "nt":
             parser.error("--bin 适用于 macOS 和 Linux。Windows 使用 python scripts/doctor.py 等入口。")
         commands = {Path.home() / ".local/bin" / ("clash-" + n): dest / "scripts" / (n + ".py")
-                    for n in ("doctor", "bench", "fix")}
+                    for n in ("doctor", "bench", "fix", "region", "feel")}
         for path, target in commands.items():
             if os.path.lexists(path) and (not path.is_symlink() or path.resolve() != target):
                 parser.error(f"命令已存在，请核对 {path}")

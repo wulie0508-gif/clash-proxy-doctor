@@ -1,5 +1,12 @@
 # Changelog
 
+## 未发布 · macOS 区域与体感补充
+
+- 整合 tongrayna2003 提供的 macOS 补丁。`region.py` 核对名称地区、订阅服务器入口与当前请求出口，支持本地国家和 ASN MMDB。[贡献 PR #1](https://github.com/wulie0508-gif/clash-proxy-doctor/pull/1)
+- `feel.py` 记录 HTTP 状态、首字节中位数和慢样本。macOS 按目标读取系统代理，分别标注 TUN 已开、已关或未确认。
+- `feel.py --matrix` 支持现有 HTTP 控制器，也支持用本地订阅启动独立临时 mihomo。两种方式均保留现有节点选择，按成功次数和中位延迟比较候选。
+- `install.py --bin` 增加 `clash-region` 和 `clash-feel` 命令。
+
 ## 0.2.0 · macOS 移植
 
 - Intel macOS 15.7.9 清单通过 17/17 项，快速体检实测 8.95 秒。完整表记录每个命令、浏览器主文档 HTTP 状态和内核入站，另附 Apple Silicon 的 30 项原生断言。[验收表](references/macos-validation.md)
