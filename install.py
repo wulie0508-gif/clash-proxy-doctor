@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent
 def main():
     parser = argparse.ArgumentParser(description="安装 clash-proxy-doctor")
     parser.add_argument("--dest", type=Path, default=Path.home() / ".workbuddy/skills/clash-proxy-doctor")
-    parser.add_argument("--bin", action="store_true", help="在 ~/.local/bin 创建 clash-doctor、clash-bench、clash-fix")
+    parser.add_argument("--bin", action="store_true", help="在 ~/.local/bin 创建 clash-doctor、clash-bench、clash-fix、clash-region、clash-feel")
     args = parser.parse_args()
     dest = args.dest.expanduser().resolve()
     files = [ROOT / name for name in ("SKILL.md", "README.md", "LICENSE", "CHANGELOG.md") if (ROOT / name).is_file()]

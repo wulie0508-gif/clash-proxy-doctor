@@ -73,22 +73,15 @@ curl 测量子进程通过 `proxy_env()` 清除继承的代理环境变量。曾
 
 ## 第五步　区域画像与真实体感
 
-这两块不依赖 Selector，也不改任何配置，回答的是「我以为我在日本，其实在哪」和「卡不卡到底卡在哪一段」。
-
 ```sh
-python3 scripts/region.py                    # 区域分布（按节点名）
-python3 scripts/region.py --trace            # 加一次出口实测
-python3 scripts/region.py --config sub.yaml  # 加 server 落地核对（离线 mmdb）
-python3 scripts/feel.py                      # 当前链路体感，5 个场景 × 3 次
-python3 scripts/feel.py --matrix             # 零切换：全组 × 场景首字节矩阵
+python3 scripts/region.py --config sub.yaml --verify --trace
+python3 scripts/feel.py --sites ai,dev --times 3 --json
+python3 scripts/feel.py --matrix --config sub.yaml --times 1 --limit 3
 ```
 
-**区域分三层取证，别把第一层当结论。** 声明层只看节点名（国旗 / 中文 / 两字母代码）；地理层把订阅里的 server 解析成 IP，用离线的 `Country.mmdb` 与 `ASN.mmdb` 判定落国家和机房，能查出「名称写日本、服务器在洛杉矶」这类名不副实；实测层走当前出口读 `cdn-cgi/trace` 的 `loc`，只有它代表真正落地。控制器 API 不返回 server 地址，拿不到订阅文件时就只能停在声明层，须向用户说明这一点。
-
-**体感先看链路姿态。** macOS 上 curl 不读系统代理设置，系统代理开着却不加 `-x`，测出来的是裸连，数字会好得离谱。`feel.py` 先用 `_env.egress()` 判断系统代理 / TUN / 裸连，再按该姿态测量。经代理测时 DNS 与 TCP 列接近 0（那是到本地代理的耗时），有效信息在 TLS 与首字节两列。
-
-**判读顺序：成功率 → 首字节中位 → 抖动 → 评级。** 评级阈值按人眼可感知程度定，不按带宽。抖动大于 300 ms 要单独提示，体感比中位数更差。直连 ChatGPT 首字节都超过 900 ms 时，说明已经不是选节点能解决的事。
-
-**客户端不开控制器时的零切换。** 部分客户端把 mihomo 跑在 stdio 管道模式，本机没有任何 `/proxies` 端点，`bench.py --all` 与 `feel.py --matrix` 都会失败。此时用影子内核：`feel.py --matrix --config <订阅>` 另起一个 mihomo（独立端口、独立目录、不开 TUN、不动系统代理），只借它的 delay 接口拨测，当前连接全程不受影响。需要本机有 `mihomo`（`brew install mihomo`），不能用客户端内置的那个。找不到可执行文件时脚本会提示，不要替用户下载二进制。
+1. **区分名称、入口和出口。** 名称里的国旗和文字是服务商的声明。离线 MMDB 反映订阅服务器 IP 的地区和 ASN。中转节点的入口和出口可能不同。`--trace` 只记录 Cloudflare 对本次请求的观察。
+2. **先看路径与成功次数。** 对照系统代理、TUN 运行状态和每个站点的 HTTP 状态。成功完成的 2xx 样本用于计时，401、403 和超时分别保留。首字节、TLS 耗时和慢样本可帮助解释网页转圈。
+3. **保留慢样本。** 一位贡献者在 Mac 上测得 ChatGPT 的首字节中位数为 566 ms，P90 比中位数高 430 ms。按这套经验阈值，中位数落在「流畅」档，慢请求仍能解释时快时慢的体感。报告同时给出成功次数、采样数和抖动。
+4. **无控制器时也能保持节点选择。** `--matrix` 可用导出的本地节点列表和独立 mihomo 启动临时内核。先用少量节点探测目标站点。矩阵按成功次数优先、成功样本中位延迟其次排序。`delay` 值由内核给出，候选仍须用真实请求复核。
 
 平台目录、安装步骤和参数见 README。排障判断和 20 个历史案例见手册。[使用说明](README.md) · [实战手册](references/playbook.md)

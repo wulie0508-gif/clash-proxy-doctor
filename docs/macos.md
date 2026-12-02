@@ -38,12 +38,10 @@ Run `python3 scripts/_env.py`, then `python3 scripts/doctor.py --quick`. Match t
 
 ## 区域与体感
 
-`region.py` 与 `feel.py` 是 macOS 定向补充，两块都不切换节点、不改配置，也不要求控制器在线。
+**核对节点地区。** `region.py` 显示服务商声明的地区。`--config sub.yaml --verify` 解析订阅的 `proxies` 列表，用本地 `Country.mmdb` 和 `ASN.mmdb` 核对入口 IP，可用 `--country`、`--asn` 指定库。仅提供 `proxy-providers` 的客户端可先导出含节点的 YAML。入口查询会解析域名。加 `--trace` 后，Cloudflare 返回本次请求的出口 IP、地区和接入机房。分流、中转和不同域名都可能改变所见出口。
 
-**区域三层取证。** 声明层解析节点名（国旗 emoji 优先，其次中文关键词，最后大写两字母代码），只能代表机场的标签；地理层把订阅里的 `server` 解析成 IP，用离线的 `Country.mmdb` 与 `ASN.mmdb` 判定实际国家与机房，能识别「名称写日本、服务器在洛杉矶」；实测层经当前出口读 `cdn-cgi/trace` 的 `loc`，只有它对当前节点成立。控制器的 `/proxies` 与 `/configs` 都不返回服务器地址，所以全组真实落地必须有订阅文件。地理库位置按已知客户端目录自动查找，也可用 `--country` / `--asn` 指定；解析器为纯标准库实现，断网可用。
+**测量打开网页的等待。** `feel.py` 对同一目标记录 DNS、TCP、TLS 和首字节。macOS 下 curl 需要显式指定系统代理才能使用它。工具读取目标对应的代理及绕过规则，遇到自动代理脚本（PAC/WPAD）无法确定路径时跳过该目标。内核不可达时会标明 TUN 状态未知。使用系统代理时，DNS 和 TCP 耗时包含连接代理的过程。
 
-**体感先定姿态。** macOS 的 curl 不读取系统代理设置：系统代理开着却不加 `-x`，测到的是裸连。`_env.egress()` 先读 SystemConfiguration 与内核 tun 状态，确定当前是系统代理、TUN 还是裸连，再按该姿态测量。经代理时 DNS 与 TCP 两列接近 0（那是到本地代理的耗时），有效信息在 TLS 与首字节两列。评级阈值按人眼可感知程度定，不按带宽。
+**读采样结果。** 先看 HTTP 状态和成功次数，再看成功完成的 2xx 请求。首字节采用中位数，至少两次成功时计算 P90 与中位数之差。对话 AI 的 0.4、0.9、1.8 秒是本工具用于分档的经验阈值。少量请求的 P90 常由最慢一次决定。一次 Mac 实测中，ChatGPT 首字节中位数为 566 ms，P90 比中位数高 430 ms。网页响应、登录后的操作、模型开始输出分别需要对应的测量。
 
-**控制器不在时的零切换。** 部分客户端把 mihomo 跑在 stdio 管道模式，本机没有任何 `/proxies` 端点，`bench.py --all` 与 `feel.py --matrix` 会直接失败。此时用影子内核：拿订阅另起一个 mihomo，随机空闲端口、临时目录、`dns.enable: false`、不开 TUN、不碰系统代理，只借它的 `delay` 接口拨测；退出时回收进程与目录。影子内核需要独立的 `mihomo` 可执行文件（`brew install mihomo`），客户端内置的那个是 stdio 模式，不能用。没有可执行文件时脚本只打印安装提示，不会下载二进制。
-
-**控制器发现。** 除了 9090 / 9097 / 6170，还会扫本机回环监听端口，但用 `/proxies` 返回 `proxies` 字典作为指纹。只认 `/version` 会把编辑器、IDE、Agent 守护进程等本地服务误判成 Clash 控制器。
+**无控制器时比较节点。** `feel.py --matrix --config sub.yaml --times 1 --limit 3` 从本地订阅读取节点，使用已安装的独立 mihomo 启动临时内核。可用 `--mihomo` 或 `MIHOMO_BIN` 指定程序。临时内核仅在回环地址提供带随机密钥的控制器，关闭 TUN、DNS 服务和入站代理端口。进程退出时清理临时配置。已有控制器时可用 `--group` 选组，`--sites` 选目标。矩阵报告各次 `GET /proxies/<node>/delay` 的成功数和成功样本中位数。

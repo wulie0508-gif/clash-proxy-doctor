@@ -392,6 +392,28 @@ class MacPlatform(CommonPlatform):
         text = command("lsof", "-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-Fn", optional=True)
         return sorted({int(n) for n in re.findall(r"^n.*:(\d+)$", text, re.M)})
 
+    def measurement_proxy(self, url):
+        from urllib.parse import urlsplit
+        from urllib.request import proxy_bypass_macosx_sysconf
+
+        target = urlsplit(url)
+        if proxy_bypass_macosx_sysconf(target.hostname):
+            return None
+        raw = command("scutil", "--proxy")
+        settings = dict(re.findall(r"^  (\w+) : ([^\n]+)$", raw, re.M))
+        if any(settings.get(key) == "1" for key in ("ProxyAutoConfigEnable", "ProxyAutoDiscoveryEnable")):
+            raise RuntimeError("系统使用自动代理（PAC/WPAD），无法为该目标确认浏览器路径")
+        for prefix, scheme in ((target.scheme.upper(), "http"), ("SOCKS", "socks5h")):
+            if settings.get(prefix + "Enable") == "1":
+                host = settings.get(prefix + "Proxy")
+                port = settings.get(prefix + "Port")
+                if not host or not port or not port.isdigit():
+                    raise RuntimeError("系统代理地址或端口不完整")
+                if ":" in host and not host.startswith("["):
+                    host = f"[{host}]"
+                return f"{scheme}://{host}:{port}"
+        return None
+
     def sysproxy_get(self):
         service = active_service()
         lane = proxy_state(service)["webproxy"]

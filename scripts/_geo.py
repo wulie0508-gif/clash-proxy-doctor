@@ -1,24 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""离线区域识别：节点名 → 区域，IP → 国家/机房。
-
-设计取舍：
-  mihomo 的控制器 API（/proxies、/configs）**不返回服务器的 address**，
-  所以「这个节点到底落在哪个国家」拿不到运行时的权威答案。本项目因此分三层取证：
-
-    1. 声明层  节点名称里的国旗/中文/两字母代码 —— 零成本，全平台可用
-    2. 地理层  配置文件里的 server 域名 → 解析 IP → 离线 Country.mmdb / ASN.mmdb
-    3. 实测层  让流量真的走当前出口，读 cdn-cgi/trace 的 loc 字段 —— 只对活跃节点成立
-
-  第 2 层需要能读到订阅文件（ClashX/Mihomo Party/Verge 用户都有），第 3 层只验当前节点。
-  没有第 2 层的数据时，工具会明说「只做了声明层」，不会假装知道真实落地。
-
-mmdb 解析为纯标准库实现（MaxMind DB 格式），不依赖 maxminddb 包。
-"""
+"""Name-based regional labels and local MMDB lookups for the subscription entry IP."""
 from __future__ import annotations
 
 import ipaddress
 import socket
+import re
 import struct
 from pathlib import Path
 
@@ -26,7 +13,7 @@ from pathlib import Path
 
 def flag_of(iso: str | None) -> str:
     """ISO 3166-1 alpha-2 → 国旗 emoji。"""
-    if not iso or len(iso) != 2 or not iso.isalpha():
+    if not iso or not re.fullmatch(r"[A-Za-z]{2}", iso):
         return ""
     return "".join(chr(0x1F1E6 + ord(c) - ord("A")) for c in iso.upper())
 
@@ -41,11 +28,6 @@ def _flag_iso(name: str) -> str | None:
 
 
 # ----------------------------------------------------------------- 区域词典
-
-# mihomo 的 Country.mmdb 里混了服务商伪国家码，不能当地区用
-PSEUDO_COUNTRY = {"GOOGLE", "CLOUDFLARE", "TELEGRAM", "TWITTER", "FACEBOOK",
-                  "NETFLIX", "SPOTIFY", "AKAMAI", "AMAZON", "MICROSOFT",
-                  "APPLE", "OTHER", "PRIVATE"}
 
 COUNTRY_ZH = {
     "CN": "中国", "HK": "中国香港", "TW": "中国台湾", "MO": "中国澳门",
@@ -126,14 +108,7 @@ NAME_KEYS: list[tuple[str, str]] = [
 ]
 
 # 两字母代码：只认大写、前后不是字母数字，避免 "US" 命中 "business"、"GB" 命中 "100GB"
-_CODE_RE = r"(?<![A-Za-z0-9])({code})(?![A-Za-z0-9])"
-
-
-def _code_iso(name: str) -> str | None:
-    import re
-    codes = "|".join(sorted(COUNTRY_ZH, key=len, reverse=True))
-    m = re.search(_CODE_RE.format(code=codes), name)
-    return m[1] if m else None
+_CODE_RE = re.compile(r"(?<![A-Za-z0-9])(" + "|".join(COUNTRY_ZH) + r")(?![A-Za-z0-9])")
 
 
 def parse_region(name: str) -> tuple[str | None, str]:
@@ -148,9 +123,9 @@ def parse_region(name: str) -> tuple[str | None, str]:
                 return iso, "关键词"
         elif word in name:
             return iso, "关键词"
-    code = _code_iso(name)
+    code = _CODE_RE.search(name)
     if code:
-        return code, "代码"
+        return code[1], "代码"
     return None, "未识别"
 
 
@@ -159,16 +134,6 @@ def region_label(iso: str | None, fallback: str = "") -> str:
         return fallback or "未知"
     return COUNTRY_ZH.get(iso, iso)
 
-
-def region_display(name: str) -> str:
-    """国旗 + 中文地区名，用于表格。识别不出时原样给出占位。"""
-    iso, _ = parse_region(name)
-    if not iso:
-        return "·  未知地区"
-    return f"{flag_of(iso)} {region_label(iso)}"
-
-
-# ----------------------------------------------------------------- MMDB
 
 class MMDB:
     """MaxMind DB 只读解析器（GeoLite2-Country / GeoLite2-ASN 通用）。"""
@@ -181,25 +146,30 @@ class MMDB:
         pos = self.buf.rfind(self.MARKER)
         if pos < 0:
             raise ValueError("不是 MaxMind DB 文件")
-        self.ptr_base = 0
-        meta, _ = self._decode(pos + len(self.MARKER))
-        if not isinstance(meta, dict) or "node_count" not in meta:
-            raise ValueError("元数据无法解析")
-        self.node_count = int(meta["node_count"])
-        self.record_size = int(meta["record_size"])
-        self.ip_version = int(meta["ip_version"])
-        self.db_type = str(meta.get("database_type", ""))
+        # Metadata pointers are relative to the start of the metadata section.
+        self.ptr_base = pos + len(self.MARKER)
+        try:
+            self.meta, _ = self._decode(self.ptr_base)
+            self.node_count = int(self.meta["node_count"])
+            self.record_size = int(self.meta["record_size"])
+            self.ip_version = int(self.meta["ip_version"])
+            if (self.meta["binary_format_major_version"] != 2 or self.record_size not in (24, 28, 32)
+                    or self.ip_version not in (4, 6) or self.node_count < 1):
+                raise ValueError("不支持的 MMDB 格式")
+        except (IndexError, KeyError, TypeError, struct.error) as exc:
+            raise ValueError("MMDB 元数据无效") from exc
+        self.db_type = str(self.meta.get("database_type", ""))
         self.node_size = self.record_size * 2 // 8
         self.tree_size = self.node_count * self.node_size
-        # 搜索树与数据段之间固定 16 字节分隔符，指针基准在数据段起点
         self.ptr_base = self.tree_size + 16
-        self.meta, _ = self._decode(pos + len(self.MARKER))
-        self._v4_root = None
+        if self.ptr_base > pos:
+            raise ValueError("MMDB 搜索树不完整")
+        self._v4_root = 0
         if self.ip_version == 6:
-            node = 0
-            for _ in range(96):            # IPv6 库查 IPv4 要先下潜 96 位
-                node = self._node(node, 0)
-            self._v4_root = node
+            for _ in range(96):
+                if self._v4_root >= self.node_count:
+                    break
+                self._v4_root = self._node(self._v4_root, 0)
 
     # -- 搜索树 --------------------------------------------------------
     def _node(self, node: int, bit: int) -> int:
@@ -213,13 +183,13 @@ class MMDB:
             x = b[off:off + 7]
             left = ((x[3] & 0xF0) << 20) | (x[0] << 16) | (x[1] << 8) | x[2]
             right = ((x[3] & 0x0F) << 24) | (x[4] << 16) | (x[5] << 8) | x[6]
-        else:                              # 16 / 32
+        else:                              # 32
             h = rs // 8
             left = int.from_bytes(b[off:off + h], "big")
             right = int.from_bytes(b[off + h:off + 2 * h], "big")
         return right if bit else left
 
-    def lookup(self, ip: str | None) -> dict | None:
+    def lookup(self, ip: str | None):
         if not ip:
             return None
         try:
@@ -244,29 +214,33 @@ class MMDB:
             node = self._node(node, (value >> i) & 1)
         if node <= self.node_count:
             return None
-        data, _ = self._decode(self.tree_size + (node - self.node_count))
-        return data if isinstance(data, dict) else None
+        try:
+            data, _ = self._decode(self.tree_size + node - self.node_count)
+            return data
+        except (IndexError, ValueError, TypeError, struct.error):
+            return None
 
     # -- 数据段 --------------------------------------------------------
-    def _decode(self, pos: int, depth: int = 0):
+    def _decode(self, pos, depth=0, budget=None):
+        if budget is None:
+            budget = [65536, 4 * 1024 * 1024]
+        budget[0] -= 1
+        if depth > 96 or budget[0] < 0 or not 0 <= pos < len(self.buf):
+            raise ValueError("MMDB 记录无效或超出范围")
         b = self.buf
         ctrl = b[pos]
         pos += 1
         dtype = ctrl >> 5
-        if dtype == 1:                     # 指针
-            size_flag = (ctrl >> 3) & 0x3
-            if size_flag == 0:
-                val = ((ctrl & 0x7) << 8) | b[pos]; pos += 1
-            elif size_flag == 1:
-                val = ((ctrl & 0x7) << 16) | (b[pos] << 8) | b[pos + 1]; pos += 2
-            elif size_flag == 2:
-                val = ((ctrl & 0x7) << 24) | (b[pos] << 16) | (b[pos + 1] << 8) | b[pos + 2]; pos += 3
-            else:
-                val = int.from_bytes(b[pos:pos + 4], "big"); pos += 4
-            if depth > 32:
-                return None, pos
-            data, _ = self._decode(self.ptr_base + val, depth + 1)
-            return data, pos
+        if dtype == 1:
+            width = ((ctrl >> 3) & 3) + 1
+            end = pos + width
+            if end > len(b):
+                raise ValueError("MMDB 指针不完整")
+            high = (ctrl & 7) if width < 4 else 0
+            offset = (high << (8 * width)) | int.from_bytes(b[pos:end], "big")
+            offset += (0, 2048, 526336, 0)[width - 1]
+            value, _ = self._decode(self.ptr_base + offset, depth + 1, budget)
+            return value, end
         size = ctrl & 0x1F
         if dtype == 0:                     # 扩展类型
             dtype = b[pos] + 7
@@ -278,21 +252,25 @@ class MMDB:
                 size = 285 + int.from_bytes(b[pos:pos + 2], "big"); pos += 2
             else:
                 size = 65821 + int.from_bytes(b[pos:pos + 3], "big"); pos += 3
+        if dtype not in (7, 11, 14):
+            budget[1] -= size
+            if pos + size > len(b) or budget[1] < 0:
+                raise ValueError("MMDB 字段不完整或超出范围")
         if dtype == 2:
             return b[pos:pos + size].decode("utf-8", "replace"), pos + size
         if dtype == 3:
             return struct.unpack(">d", b[pos:pos + 8])[0], pos + 8
         if dtype == 4:
             return b[pos:pos + size], pos + size
-        if dtype in (5, 6, 9):
+        if dtype in (5, 6, 9, 10):
             return int.from_bytes(b[pos:pos + size], "big"), pos + size
         if dtype == 7:
             out = {}
             for _ in range(size):
-                key, pos = self._decode(pos, depth + 1)
-                if key in (b"\x00\x00\x00", None):
-                    break
-                val, pos = self._decode(pos, depth + 1)
+                key, pos = self._decode(pos, depth + 1, budget)
+                if not isinstance(key, str):
+                    raise ValueError("MMDB 的映射键无效")
+                val, pos = self._decode(pos, depth + 1, budget)
                 out[key] = val
             return out, pos
         if dtype == 8:
@@ -300,7 +278,7 @@ class MMDB:
         if dtype == 11:
             items = []
             for _ in range(size):
-                val, pos = self._decode(pos, depth + 1)
+                val, pos = self._decode(pos, depth + 1, budget)
                 items.append(val)
             return items, pos
         if dtype == 14:
@@ -313,34 +291,11 @@ class MMDB:
 # ----------------------------------------------------------------- 库文件定位
 
 def _candidate_paths() -> list[Path]:
-    """geo 库的已知位置，外加"任何候选目录下的 mmdb"兜底。
-
-    客户端目录名各有各的写法，写死一份清单必然漏。所以除了常见布局，
-    还会扫 Application Support 与 ~/.config 的一级子目录，谁能解析就用谁。
-    """
+    from _env import candidate_dirs
     home = Path.home()
-    named = [
-        home / "Library/Application Support/io.github.clash-verge-rev.clash-verge-rev",
-        home / "Library/Application Support/io.github.clash-verge-rev.clash-verge-rev-nyanpasu",
-        home / "Library/Application Support/mihomo-party",
-        home / "Library/Application Support/clash-nyanpasu",
-        home / "Library/Application Support/clashx",
-        home / ".config/mihomo",
-        home / ".config/clash",
-        Path("/etc/mihomo"),
-    ]
-    globbed: list[Path] = []
-    for parent in (home / "Library/Application Support", home / ".config"):
-        try:
-            globbed.extend(sorted(p for p in parent.iterdir() if p.is_dir()))
-        except OSError:
-            pass
-    seen, out = set(), []
-    for path in named + globbed:
-        if path not in seen:
-            seen.add(path)
-            out.append(path)
-    return out
+    return list(dict.fromkeys([*candidate_dirs(), home / ".config/mihomo", home / ".config/clash",
+                               home / "Library/Application Support/clash-nyanpasu",
+                               home / "Library/Application Support/clashx", Path("/etc/mihomo")]))
 
 
 class GeoDB:
@@ -354,15 +309,15 @@ class GeoDB:
     def _open(explicit: Path | None, filename: str) -> MMDB | None:
         if explicit:
             try:
-                return MMDB(explicit)
-            except Exception:
+                return MMDB(explicit.expanduser())
+            except (OSError, ValueError):
                 return None
         for folder in _candidate_paths():
             path = folder / filename
             if path.is_file():
                 try:
                     return MMDB(path)
-                except Exception:
+                except (OSError, ValueError):
                     continue
         return None
 
@@ -383,11 +338,16 @@ class GeoDB:
         rec = self.country.lookup(ip) if self.country else None
         if not rec:
             return None, "库中无记录"
-        node = rec.get("country") or rec.get("registered_country") or {}
-        iso = node.get("iso_code")
+        if isinstance(rec, str):
+            node = {"iso_code": rec}
+        elif isinstance(rec, dict):
+            node = rec.get("country") or {}
+        else:
+            node = {}
+        iso = node.get("iso_code") if isinstance(node, dict) else None
         if not iso:
             return None, "无国家字段"
-        if iso in PSEUDO_COUNTRY:
+        if not isinstance(iso, str) or not re.fullmatch("[A-Z]{2}", iso):
             return None, f"服务商网段({iso})"
         names = node.get("names") or {}
         zh = names.get("zh-CN") or COUNTRY_ZH.get(iso) or names.get("en") or iso
@@ -395,7 +355,7 @@ class GeoDB:
 
     def asn_of(self, ip: str | None) -> tuple[int | None, str]:
         rec = self.asn.lookup(ip) if self.asn else None
-        if not rec:
+        if not isinstance(rec, dict):
             return None, ""
         return rec.get("autonomous_system_number"), str(rec.get("autonomous_system_organization") or "")
 
@@ -410,8 +370,8 @@ def resolve_ip(host: str) -> str | None:
     except ValueError:
         pass
     try:
-        return socket.getaddrinfo(host, None, socket.AF_INET)[0][4][0]
-    except Exception:
+        return socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)[0][4][0]
+    except (OSError, UnicodeError):
         return None
 
 
@@ -438,43 +398,3 @@ def is_node(name: str, entry: dict) -> bool:
 # 机场用来占位的广告 / 流量条伪节点
 AD_WORDS = ("下载专用", "剩余流量", "剩余", "过期", "官网", "套餐",
             "流量重置", "到期", "订阅", "网址", "客服", "群组", "电报")
-
-
-def width(text: str) -> int:
-    """终端显示宽度：CJK 与 emoji 按 2 列算，否则表格会歪。"""
-    import unicodedata
-    return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in text)
-
-
-def pad(text: str, size: int) -> str:
-    return text + " " * max(0, size - width(text))
-
-
-def clip(text: str, limit: int) -> str:
-    """按显示宽度截断，CJK 不会被切一半。"""
-    if width(text) <= limit:
-        return text
-    out, used = "", 0
-    for ch in text:
-        w = 2 if ch > "\u2e80" else 1
-        if used + w > limit - 1:
-            return out + "…"
-        out += ch
-        used += w
-    return out
-
-
-
-if __name__ == "__main__":                       # 自检：python3 _geo.py <ip 或 节点名>
-    import sys
-    db = GeoDB()
-    print("库：", db.sources())
-    for arg in sys.argv[1:]:
-        iso, how = parse_region(arg)
-        if iso:
-            print(f"{arg!r:40s} 声明 {flag_of(iso)} {region_label(iso)}（{how}）")
-        ip = resolve_ip(arg)
-        if ip:
-            c_iso, c_zh = db.country_of(ip)
-            num, org = db.asn_of(ip)
-            print(f"{arg!r:40s} {ip:16s} 落地 {flag_of(c_iso)} {c_zh}  AS{num or '?'} {org}")

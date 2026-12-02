@@ -6,7 +6,7 @@ on:
         description: Checks to run
         type: choice
         default: full
-        options: [full, inventory, cli-defaults]
+        options: [full, inventory, cli-defaults, scene-diagnostics]
       macos_image:
         description: Native macOS runner
         type: choice
@@ -35,13 +35,18 @@ jobs:
         with:
           python-version: '3.12'
       - name: Run offline regressions
-        if: inputs.suite == 'full'
+        if: inputs.suite == 'full' || inputs.suite == 'scene-diagnostics'
         run: |
           python -m pip install pytest==8.4.2
           python -m compileall -q scripts
           python -B -m pytest tests/ -q
       - name: Verify macOS settings and the real core
         if: inputs.suite == 'full'
+        run: bash tests/macos_acceptance.sh
+      - name: Verify the macOS scene commands with a real core
+        if: inputs.suite == 'scene-diagnostics'
+        env:
+          DOCTOR_SCENES_ONLY: '1'
         run: bash tests/macos_acceptance.sh
       - name: Run the exact default CLI commands
         if: inputs.suite == 'cli-defaults'
@@ -57,7 +62,7 @@ jobs:
             ${{ runner.temp }}/ping-fixtures
           if-no-files-found: warn
   regression:
-    if: inputs.suite == 'full'
+    if: inputs.suite == 'full' || inputs.suite == 'scene-diagnostics'
     strategy:
       fail-fast: false
       matrix:

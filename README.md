@@ -6,7 +6,7 @@ A standard-library diagnostic tool for Clash Verge Rev and mihomo. It measures t
 
 ## 安装 / Install
 
-需要 Python 3.9+、系统 curl 和 ping。运行中的 mihomo 提供 HTTP 控制器，可由 Clash Verge Rev、Mihomo Party 或 ClashX Meta 启动。诊断和测速使用当前用户权限。macOS TUN 的系统权限由客户端 helper 提供。
+需要 Python 3.9+、系统 curl 和 ping。体检、修复和现有节点测速使用 mihomo HTTP 控制器。区域和体感命令也支持没有控制器的客户端。诊断和测速使用当前用户权限。macOS TUN 的系统权限由客户端 helper 提供。
 
 ```sh
 git clone https://github.com/wulie0508-gif/clash-proxy-doctor.git
@@ -15,9 +15,9 @@ cd clash-proxy-doctor
 python3 ~/.workbuddy/skills/clash-proxy-doctor/scripts/doctor.py --quick
 ```
 
-默认安装到 `~/.workbuddy/skills/clash-proxy-doctor`。运行 `./install.sh --bin` 还能在 `~/.local/bin` 建立 `clash-doctor`、`clash-bench`、`clash-fix`。Windows 运行 `py -3 install.py`，或者直接用 `py -3 scripts/doctor.py --quick`。安装到 Codex 或其他位置时使用 `python3 install.py --dest <目标目录>`。已有不同版本时先备份，再选择新的安装目录。
+默认安装到 `~/.workbuddy/skills/clash-proxy-doctor`。运行 `./install.sh --bin` 还能在 `~/.local/bin` 建立 `clash-doctor`、`clash-bench`、`clash-fix`、`clash-region` 和 `clash-feel`。Windows 运行 `py -3 install.py`，或者直接用 `py -3 scripts/doctor.py --quick`。安装到 Codex 或其他位置时使用 `python3 install.py --dest <目标目录>`。已有不同版本时先备份，再选择新的安装目录。
 
-The default install creates a WorkBuddy skill under your home directory. Use `--bin` for shell commands on macOS and Linux, or run the scripts directly from a checkout. Runtime requirements are Python 3.9 or later, curl, ping, and a reachable mihomo HTTP controller. An authorized client helper handles TUN on macOS.
+The default install creates a WorkBuddy skill under your home directory. Use `--bin` for shell commands on macOS and Linux, or run the scripts directly from a checkout. Runtime requirements are Python 3.9 or later, curl and ping. The original diagnostics and repairs use a reachable mihomo HTTP controller. The region and timing commands can also run without one. An authorized client helper handles TUN on macOS.
 
 ## 使用 / Commands
 
@@ -31,11 +31,11 @@ The default install creates a WorkBuddy skill under your home directory. Use `--
 | 核对设置 / Inspect state | `python3 scripts/fix.py show` | 对照运行值、config.yaml、Merge.yaml 和客户端开关。 |
 | 修复并复检 / Apply a repair | `python3 scripts/fix.py mtu auto` | 先备份，按实测修改，读回 MTU 和 TUN 启用值。 |
 | 系统代理 / System proxy | `python3 scripts/fix.py sysproxy on` | 在活动网络服务启用代理。用 `off` 关闭、`restore` 还原。 |
-| 区域画像 / Regions | `python3 scripts/region.py --trace` | 节点声明地区、server 实际落地、当前出口实测。 |
-| 真实体感 / Real feel | `python3 scripts/feel.py` | 按浏览器实际链路分阶段计时，给场景评级。 |
-| 场景矩阵 / Scene matrix | `python3 scripts/feel.py --matrix` | 零切换：每个节点对 ChatGPT / GitHub / 基线的首字节。 |
+| 区域画像 / Regions | `python3 scripts/region.py --trace` | 核对节点声明地区和本次请求的出口地区。 |
+| 真实体感 / Real feel | `python3 scripts/feel.py` | 按系统代理与 TUN 状态记录 HTTP 结果及分段耗时。 |
+| 场景矩阵 / Scene matrix | `python3 scripts/feel.py --matrix` | 按目标报告每个节点的探测成功次数和中位延迟。 |
 
-`doctor.py` 和 `bench.py` 可加 `--json`。stdout 输出 JSON，过程信息写入 stderr。使用 `python3 scripts/fix.py --help` 查看 TUN、栈、嗅探、DNS 和热载命令。MTU、栈及 TUN 开关更新前，fix 会备份文件，读取并合并完整的运行时 TUN 配置，再验证结果。
+`doctor.py`、`bench.py`、`region.py` 和 `feel.py` 可加 `--json`。stdout 输出 JSON，过程信息写入 stderr。使用 `python3 scripts/fix.py --help` 查看 TUN、栈、嗅探、DNS 和热载命令。MTU、栈及 TUN 开关更新前，fix 会备份文件，读取并合并完整的运行时 TUN 配置，再验证结果。
 
 ### 会打断连接或改配置吗？
 
@@ -49,22 +49,16 @@ A quick or full diagnosis reads configuration and sends test traffic. A group la
 
 ### 区域与体感 / Regions and real feel
 
-`region.py` 把「这个节点到底在哪」拆成三层，能拿到几层就报几层：
+`region.py` 按节点名归纳声明地区。`--config` 读取本地订阅；`--verify` 根据订阅里 `server` 的 IP 和本地 MMDB 核对入口地区及 ASN。域名型入口需要 DNS。入口可能通过其他地区中转。`--trace` 单独显示 Cloudflare 观察到的本次请求出口，按域名分流时，其他站点可能使用不同出口。[macOS 判读说明](docs/macos.md#区域与体感)
 
-| 层 | 数据来源 | 局限 |
-| --- | --- | --- |
-| 声明 | 节点名里的国旗、中文、两字母代码 | 只是标签，机场写错你也看不出 |
-| 地理 | 订阅里的 `server` → IP → 离线 `Country.mmdb` / `ASN.mmdb` | 需要一份订阅 YAML；只反映入口机位置 |
-| 实测 | 当前出口打 `cdn-cgi/trace` | 只对当前选中的节点成立 |
+`feel.py` 对选定站点发起 HTTP 请求。先看成功次数和 HTTP 状态，再看首字节中位数与 P90。`--sites ai,dev` 可只测 ChatGPT 和 GitHub。macOS 根据目标读取系统代理，无法判定 PAC/WPAD 时会标注并跳过该目标。首字节是网页初始响应的耗时，完整渲染和 AI 流式回复需要在实际应用中观察。
 
-控制器的 `/proxies` 与 `/configs` 都不返回服务器地址，所以「全组真实落地」只能靠订阅文件。地理库解析为纯标准库实现，断网可用。[区域判定口径](docs/macos.md#区域与体感)
-
-`feel.py` 按浏览器实际走的链路测量：系统代理开着就用该代理，TUN 开着就不加代理，都关才算裸连。经代理测时 DNS 与 TCP 列接近 0（那是到本地代理的耗时），有效信息在 TLS 与首字节两列。评级阈值按人眼可感知程度定：首字节 ≤0.4 s 秒开、≤0.9 s 流畅、≤1.8 s 有延迟感。
-
-客户端不开 HTTP 控制器时（部分客户端把 mihomo 跑在 stdio 管道模式），`feel.py --matrix` 会启用影子内核：用订阅另起一个 mihomo，独立端口、独立目录、不开 TUN、不改系统代理，只借它的 `delay` 接口拨测，当前连接全程不受影响。需要本机有 `mihomo`（`brew install mihomo`），客户端内置的那个不能用。
+`feel.py --matrix` 在已有控制器上只读拨测。没有 HTTP 控制器时，可提供含 `proxies` 节点列表的本地订阅和已安装的独立 mihomo。工具启动临时内核，复用节点配置，通过回环控制器拨测。节点选择和系统代理保持原值。测试会产生流量，`--limit` 和 `--times` 可控制用量。
 
 ```sh
-python3 scripts/feel.py --matrix --config ~/Downloads/sub.yaml --times 1
+python3 scripts/region.py --config sub.yaml --verify --trace
+python3 scripts/feel.py --sites ai,dev --times 3 --json
+python3 scripts/feel.py --matrix --config sub.yaml --limit 3 --times 1 --json
 ```
 
 ### 扫描前后的主链 / Evidence of zero switching
@@ -95,7 +89,7 @@ macOS 自动查找五种客户端目录布局。本机控制器不可达时，�
 
 完整清单通过 17/17 项。图形界面 Chrome 通过系统代理、显式代理和 utun 打开 ChatGPT。[17 项验收与浏览器对照](references/macos-validation.md)
 
-离线测试只使用固定样本、临时目录和环回服务。安装 pytest 后可以断网执行。同一版本在 macOS、Windows、Ubuntu 各通过 35 项离线测试。
+离线测试只使用固定样本、临时目录和环回服务。安装 pytest 后可以断网执行。v0.2.0 在 macOS、Windows、Ubuntu 各通过 35 项离线测试。
 
 All 17 native macOS acceptance checks passed. A separate Mac run exercised the documented commands with their default target and sample count. [Default CLI run](https://github.com/wulie0508-gif/clash-proxy-doctor/actions/runs/46693592632/job/142807375405)
 
@@ -110,14 +104,17 @@ python3 -m py_compile scripts/*.py
 ```mermaid
 flowchart TB
     subgraph Local["本机 / Local machine"]
-        CLI["doctor.py · bench.py · fix.py"] --> Env["_env.py · 配置、链路与探测"]
+        CLI["doctor.py · bench.py · fix.py · region.py · feel.py"] --> Env["_env.py · 配置、链路与探测"]
         Env --> Core["mihomo HTTP controller"]
+        CLI -->|入口 IP| Geo["本地 Country / ASN MMDB"]
+        CLI -->|无控制器时，从本地订阅启动| Shadow["临时 mihomo · 回环控制器"]
         Core -->|运行状态和拨测结果| Env
         Env --> Host["_plat.py · Platform"]
         Host --> Win["Windows · WinINET / netsh"]
         Host --> Mac["macOS · SystemConfiguration / launchd / networksetup"]
         Host --> Linux["Linux · iputils / GNOME gsettings"]
     end
+    Shadow -->|节点拨测| Target
     Core -->|节点拨测| Target["外部目标 / Test destinations"]
     Env -->|直连与显式代理比较| Target
 ```

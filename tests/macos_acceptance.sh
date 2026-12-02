@@ -36,6 +36,15 @@ chmod 755 "$SCRATCH/mihomo"
 if [[ ${DOCTOR_DEFAULTS_ONLY:-0} == 1 ]]; then
   exec python -B -u "$ROOT/tests/macos_acceptance.py"
 fi
+if [[ ${DOCTOR_SCENES_ONLY:-0} == 1 ]]; then
+  export MIHOMO_BIN="$SCRATCH/mihomo"
+  export HOME="$SCRATCH/install-home"
+  mkdir -p "$HOME"
+  "$ROOT/install.sh" --bin
+  "$HOME/.local/bin/clash-region" --help
+  "$HOME/.local/bin/clash-feel" --help
+  exec python -B -m pytest -v "$ROOT/tests/test_scene_diagnostics.py" "$ROOT/tests/test_region_parse.py"
+fi
 fetch "https://github.com/clash-verge-rev/clash-verge-rev/releases/download/v2.5.10/$APP_ASSET" "$SCRATCH/verge.dmg" "$APP_SHA"
 hdiutil attach -readonly -nobrowse -mountpoint "$VOLUME" "$SCRATCH/verge.dmg" >/dev/null
 trap 'hdiutil detach "$VOLUME" -quiet || true' EXIT

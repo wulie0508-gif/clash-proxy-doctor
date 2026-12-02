@@ -16,6 +16,7 @@ class Platform(Protocol):
     DEFAULT_STACK: str
     def verge_dirs(self) -> list[Path]: ...
     def sysproxy_get(self) -> dict: ...
+    def measurement_proxy(self, url: str): ...
     def sysproxy_set(self, host: str, port: int, on: bool) -> dict: ...
     def sysproxy_snapshot(self) -> dict: ...
     def sysproxy_restore(self, snap: dict) -> dict: ...
@@ -44,6 +45,17 @@ class CommonPlatform:
 
     def tun_diagnostics_for(self, device):
         return self.tun_diagnostics()
+
+    def measurement_proxy(self, url):
+        state = self.sysproxy_get()
+        if not state.get("enabled"):
+            return None
+        host, port = state.get("server"), state.get("port")
+        if not host or not port:
+            raise RuntimeError("系统代理已启用但缺少代理地址或端口")
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        return f"http://{host}:{port}"
 
     def configure_proxy(self, action, port, settings, write_verge):
         if action == "restore":
